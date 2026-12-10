@@ -1,0 +1,51 @@
+# Task 4A parameters. Every value marked SIM is the Stage 1 simulation value and is only a
+# placeholder: replace it with a number chosen from the real Slot 1 recording and write the
+# reason in the experiment log. Nothing here is a measured real-camera value yet.
+ore_perception_node:
+  ros__parameters:
+    # --- colour (OpenCV HSV: H 0-179, S 0-255, V 0-255). Groups of 6: H S V low, H S V high.
+    hsv_azurite:    [100, 120, 50, 130, 255, 255]   # SIM
+    hsv_malachite:  [40, 100, 50, 85, 255, 255]     # SIM
+    hsv_vanadinite: [5, 120, 80, 22, 255, 255]      # SIM
+
+    # --- 2D gates (areas are for a 640-wide image, scaled automatically for other widths)
+    min_area: 40.0          # deliberately loose, the 3D size gate does the real rejecting
+    max_area: 12000.0
+    open_px: 3
+    ring_px: 11
+    ring_v_max: 100.0       # SIM (Task 1A value): mean brightness of the dark ring around a face
+    use_ring: true
+
+    # --- depth
+    min_depth: 0.1
+    max_depth: 5.0
+    erode_px: 5
+    min_depth_px: 15
+    top_z_tol: 0.02
+
+    # --- 3D gates in base_link (wide on purpose, tighten after Slot 1)
+    size_min: 0.04
+    size_max: 0.14
+    z_min: -0.60
+    z_max: 0.60
+    x_min: -3.0
+    x_max: 3.0
+    y_min: -3.0
+    y_max: 3.0
+
+    # --- identity tracking
+    match_dist: 0.04
+    window: 25
+    min_hits: 5
+    lock_hits: 30
+    height_tol: 0.03        # m; drops tracks whose top height differs from the median (ores on one plane). 0 = off
+
+    # --- reference point. 0.0 = top face (4A page). -0.0381 = ore middle (starter-file hint). OPEN QUESTION.
+    z_offset: 0.0
+
+    # --- node behaviour
+    max_dt: 0.1             # s, largest colour/depth time gap accepted
+    publish_hz: 10.0
+    log_period: 5.0
+    process_every: 1
+    debug_image: false      # true publishes /ore_debug/image for RViz while we tune
