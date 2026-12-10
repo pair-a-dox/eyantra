@@ -94,6 +94,7 @@ class Params:
     # ore's top face; the official Task 1A starter file says "the ore is named by its middle", which
     # would be z_offset = -0.0381 (half of the 76.2 mm ore height). OPEN QUESTION for e-Yantra.
     z_offset: float = 0.0
+    min_sep: float = 0.05            # two ores of one colour are never closer than this (m); closer tracks are the same ore
     height_tol: float = 0.03       # m. All ore tops must be within this of the median top height of
                                    # the confirmed tracks: the six ores stand on one flat surface.
                                    # A static false blob at another height is dropped. Needs >= 4
@@ -343,6 +344,16 @@ class Tracker:
                 tl.sort(key=lambda t: -t.hits)
                 del tl[p.max_tracks_per_kind:]
 
+    def summary(self):
+        '''One line per confirmed track (for the log): kind, position, detections, fixed number.'''
+        rows = []
+        for kind, tl in self.tracks.items():
+            for t in sorted(tl, key=lambda t: -t.hits):
+                if t.hits >= self.p.min_hits:
+                    x, y, z = (float(v) for v in t.pos)
+                    rows.append(f'{kind[:3]} ({x:.3f},{y:.3f},{z:.3f}) hits={t.hits} n={t.n}')
+        return rows
+
     def named(self):
         '''
         Returns:
@@ -358,7 +369,12 @@ class Tracker:
             zref = float(np.median([t.pos[2] for t in confirmed]))
         for kind, tl in self.tracks.items():
             ok = [t for t in tl if t.hits >= p.min_hits and (zref is None or abs(t.pos[2] - zref) <= p.height_tol)]
-            top = sorted(ok, key=lambda t: -t.hits)[:p.max_per_kind]
+            top = []
+            for t in sorted(ok, key=lambda t: -t.hits):      # most-seen first
+                if all(math.hypot(t.pos[0] - u.pos[0], t.pos[1] - u.pos[1]) >= p.min_sep for u in top):
+                    top.append(t)                               # a track on top of a better one is the same ore
+                if len(top) == p.max_per_kind:
+                    break
             if not top:
                 continue
             if len(top) == 1:

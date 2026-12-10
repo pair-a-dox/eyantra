@@ -195,3 +195,21 @@ def test_z_offset_moves_only_the_published_height():
         tr.update([('azurite', (0.1, 0.2, -0.064))])
     x, y, z = tr.named()['azurite_ore_1']
     assert (x, y) == (0.1, 0.2) and abs(z - (-0.064 - 0.0381)) < 1e-9
+
+
+def test_duplicate_track_on_one_ore_cannot_replace_the_other_ore():
+    # Seen on the real camera: a second track 2 cm from malachite_ore_2 took the place of malachite_ore_1.
+    params = core.Params()
+    tr = core.Tracker(params)
+    ore1, ore2, dup = (0.176, 0.470, 0.158), (0.477, 0.738, 0.164), (0.465, 0.754, 0.146)
+    for _ in range(40):
+        tr.update([('malachite', ore1), ('malachite', ore2)])
+    for _ in range(100):                      # only ore 2 is seen from now on
+        tr.update([('malachite', ore2)])
+    d = core.Track('malachite', params.window)
+    for _ in range(150):                      # a duplicate track on ore 2 with more detections than ore 1
+        d.add(dup)
+    tr.tracks['malachite'].append(d)
+    names = tr.named()
+    assert abs(names['malachite_ore_1'][0] - ore1[0]) < 0.01 and abs(names['malachite_ore_1'][1] - ore1[1]) < 0.01, names
+    assert abs(names['malachite_ore_2'][0] - ore2[0]) < 0.02, names

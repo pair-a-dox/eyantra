@@ -61,7 +61,7 @@ DEFAULT_CAM_FRAME = 'camera_color_optical_frame'
 NUMERIC = ['ref_width', 'min_area', 'max_area', 'open_px', 'ring_px', 'ring_v_max', 'use_ring',
            'min_depth', 'max_depth', 'erode_px', 'min_depth_px', 'top_z_tol',
            'size_min', 'size_max', 'z_min', 'z_max', 'x_min', 'x_max', 'y_min', 'y_max',
-           'match_dist', 'window', 'min_hits', 'lock_hits', 'height_tol', 'z_offset']
+           'match_dist', 'window', 'min_hits', 'lock_hits', 'min_sep', 'height_tol', 'z_offset']
 
 
 ##################### HELPER FUNCTIONS #######################
@@ -113,6 +113,7 @@ class ore_perception_4a(Node):
         self.publish_hz = float(self.declare_parameter('publish_hz', 10.0, loose).value)
         self.log_period = float(self.declare_parameter('log_period', 5.0, loose).value)
         self.debug_image = bool(self.declare_parameter('debug_image', False, loose).value)
+        self.log_tracks = bool(self.declare_parameter('log_tracks', False, loose).value)
         self.process_every = int(self.declare_parameter('process_every', 1, loose).value)
 
         self.bridge = CvBridge()
@@ -270,6 +271,8 @@ class ore_perception_4a(Node):
         if waiting:
             self.get_logger().warn(f'still waiting for: {", ".join(waiting)} | colour frames {self.frames}')
         text = ', '.join(f'{k}=({p[0]:.3f},{p[1]:.3f},{p[2]:.3f})' for k, p in sorted(named.items()))
+        if self.log_tracks:
+            self.get_logger().info('tracks: ' + ' | '.join(self.tracker.summary()))
         self.get_logger().info(f'{len(named)}/6 ores | frames {self.frames} | rejected {self.rejects} | {text}')
 
 
