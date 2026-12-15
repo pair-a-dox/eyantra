@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>sc_task4a</name>
-  <version>0.1.0</version>
+  <version>0.10.1</version>
   <description>StrataCobot eYRC 2026-27, Team 2199: Task 4A ore perception on the real camera.</description>
   <maintainer email="team2199@example.com">Team 2199</maintainer>
   <license>Apache-2.0</license>

@@ -1,19 +1,24 @@
-# Task 4A parameters. Every value marked SIM is the Stage 1 simulation value and is only a
-# placeholder: replace it with a number chosen from the real Slot 1 recording and write the
-# reason in the experiment log. Nothing here is a measured real-camera value yet.
+# Task 4A parameters for the REAL camera (Remote Labs, RealSense 1280x720, 15 Hz).
+# Chosen from the Slot 1 recording of 10 Dec 2026 (67 colour + 68 depth frames of the real arena);
+# every value that came from that data says so. config/sim.yaml keeps the simulation values.
 ore_perception_node:
   ros__parameters:
     # --- colour (OpenCV HSV: H 0-179, S 0-255, V 0-255). Groups of 6: H S V low, H S V high.
-    hsv_azurite:    [100, 120, 50, 130, 255, 255]   # SIM
-    hsv_malachite:  [40, 100, 50, 85, 255, 255]     # SIM
-    hsv_vanadinite: [5, 120, 80, 22, 255, 255]      # SIM
+    # Measured on the real top faces (median / 1 % percentile):  blue H 106 (104), S 143-172 (121), V 89 (55)
+    #                                                           green H 78-81 (76), S 160 (106), V 96 (54)
+    #                                                          orange H 10 (5), S 185-197 (133), V 195-212 (91)
+    # Ranges are the measured ones with room on both sides, but narrow enough that the grey floor,
+    # the cardboard and the blue robot-arm caps do not pass (checked on the same frames).
+    hsv_azurite:    [98, 105, 45, 122, 255, 255]    # real data
+    hsv_malachite:  [58, 95, 40, 92, 255, 255]      # real data (old sim range ended at 85, real green reaches 84)
+    hsv_vanadinite: [3, 120, 70, 20, 255, 255]      # real data (old sim range began at 5, real orange reaches 5)
 
     # --- 2D gates (areas are for a 640-wide image, scaled automatically for other widths)
     min_area: 40.0          # deliberately loose, the 3D size gate does the real rejecting
     max_area: 12000.0
     open_px: 3
     ring_px: 11
-    ring_v_max: 100.0       # SIM (Task 1A value): mean brightness of the dark ring around a face
+    ring_v_max: 100.0       # real ores read 29-55; the blue robot-arm cap, the only blue thing that gets this far, reads 140-150
     use_ring: true
 
     # --- depth
@@ -23,24 +28,34 @@ ore_perception_node:
     min_depth_px: 15
     top_z_tol: 0.02
 
-    # --- 3D gates in base_link (wide on purpose, tighten after Slot 1)
+    # --- 3D gates in base_link. Real top faces measure 0.15-0.18 m high and 6-11 cm wide.
     size_min: 0.04
     size_max: 0.14
-    z_min: -0.60
-    z_max: 0.60
-    x_min: -3.0
-    x_max: 3.0
-    y_min: -3.0
-    y_max: 3.0
+    hull_min: 0.0015        # m^2, area of the flat top (convex hull in x, y, eroded face): real faces 0.002-0.006,
+    hull_max: 0.009         # most false blobs (floor, glare) are far smaller. Depends on erode_px.
+    z_min: 0.0
+    z_max: 0.35             # the robot arm and its blue caps are higher than this
+    x_min: -1.0
+    x_max: 1.2
+    y_min: -0.3
+    y_max: 1.4
 
     # --- identity tracking
     match_dist: 0.04
-    window: 25
+    window: 40
     min_hits: 5
     lock_hits: 30
     height_tol: 0.03        # m; drops tracks whose top height differs from the median (ores on one plane). 0 = off
 
-    # --- reference point. 0.0 = top face (4A page). -0.0381 = ore middle (starter-file hint). OPEN QUESTION.
+    # --- flat ore-top plane: depth on a real cube top ripples by +-3 cm, so every detection is moved
+    # along its viewing ray to the median height of all faces seen (see core.Params). false = off.
+    flatten: true
+    flat_pool: 600
+    flat_min: 30
+    flat_tol: 0.06
+
+    # --- reference point. 0.0 = top face. e-Yantra staff, 10 Dec 17:41 (Help panel): "it should be
+    # center on top face ... from where arm will pick it up".
     z_offset: 0.0
 
     # --- node behaviour

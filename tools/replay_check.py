@@ -54,6 +54,7 @@ def main():
         os.makedirs(a.save_debug, exist_ok=True)
 
     tr = core.Tracker(p)
+    tr.cam = t                      # same as the node: needed for the flat-plane step
     stats, rings, per_frame, history, jumps = {}, [], [], {}, 0
     last = {}
     for i, f in enumerate(files):

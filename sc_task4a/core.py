@@ -75,6 +75,9 @@ class Params:
     # 3D gates in base_link. Wide by default, tighten them after the Slot 1 recording.
     size_min: float = 0.04         # m, extent of a face (real face is 0.1016 m)
     size_max: float = 0.14
+    hull_min: float = 0.0          # m^2, area of the flat top as the convex hull of its points in (x, y).
+    hull_max: float = 0.0          # 0 = off. It is measured on the ERODED face, so it depends on erode_px:
+                                   # real faces at 1280 px with erode_px 5 give 0.002-0.006 m^2.
     z_min: float = -0.60
     z_max: float = 0.60
     x_min: float = -3.0
@@ -100,6 +103,19 @@ class Params:
                                    # A static false blob at another height is dropped. Needs >= 4
                                    # confirmed tracks. Set 0 to turn off if Slot 1 shows ores at
                                    # different heights.
+
+    # Flat ore-top plane (added after the Slot 1 recording). On the real camera the depth on a
+    # cube top is not flat: it ripples by about +-3 cm and the ripple changes every frame, so
+    # one face's depth is a poor measurement. The colour centre of a face is very exact
+    # (0.5 px), and all six tops are at one height. So: the height of the plane is the median
+    # of every face height seen so far (hundreds of samples), and each detection is moved
+    # ALONG ITS OWN VIEWING RAY to that plane. The direction comes from the image, the height
+    # from the pool. Needs the camera position (the node sets Tracker.cam); without it nothing
+    # changes. Set flatten false if ores can stand at different heights.
+    flatten: bool = True
+    flat_pool: int = 600           # face heights kept for the median
+    flat_min: int = 30             # heights needed before the plane is trusted (no tracking before)
+    flat_tol: float = 0.06         # m, a detection this far from the plane height is not an ore top
 
 
 @dataclass
@@ -268,6 +284,10 @@ def face_point(mask, depth, K, R, t, params, stats=None):
     extent = max(np.ptp(pts[:, 0]), np.ptp(pts[:, 1]))
     if not (params.size_min < extent < params.size_max):
         return reject('size')
+    if params.hull_max > 0:
+        hull_area = cv2.contourArea(cv2.convexHull((pts[:, :2] * 1000.0).astype(np.float32))) / 1e6
+        if not (params.hull_min <= hull_area <= params.hull_max):
+            return reject('hull')
     x, y = float(np.mean(pts[:, 0])), float(np.mean(pts[:, 1]))
     if not (params.x_min < x < params.x_max and params.y_min < y < params.y_max):
         return reject('bounds')
@@ -316,6 +336,28 @@ class Tracker:
     def __init__(self, params):
         self.p = params
         self.tracks = {k: [] for k in params.hsv}
+        self.cam = None                          # camera position in base_link; set by the node
+        self.zpool = deque(maxlen=params.flat_pool)
+
+    def plane_z(self):
+        '''Height of the common ore-top plane (median of all face heights seen), or None while unknown.'''
+        if len(self.zpool) < self.p.flat_min:
+            return None
+        return float(np.median(self.zpool))
+
+    def _flatten(self, xyz, z0):
+        '''
+        Moves a measured face point along the line camera -> point until it is at height z0.
+        Returns None for a point that is not near the plane or is not below the camera.
+        '''
+        if abs(xyz[2] - z0) > self.p.flat_tol:
+            return None
+        cx, cy, cz = self.cam
+        den = xyz[2] - cz
+        if den >= -1e-6:
+            return None
+        k = (z0 - cz) / den
+        return (cx + (xyz[0] - cx) * k, cy + (xyz[1] - cy) * k, z0)
 
     def _out(self, t):
         x, y, z = (float(v) for v in t.pos)
@@ -328,6 +370,13 @@ class Tracker:
         '''
 
         p = self.p
+        if p.flatten and self.cam is not None:
+            self.zpool.extend(xyz[2] for _, xyz in dets)
+            z0 = self.plane_z()
+            if z0 is None:
+                return                              # plane height not known yet: nothing is tracked
+            flat = [(kind, self._flatten(xyz, z0)) for kind, xyz in dets]
+            dets = [(kind, f) for kind, f in flat if f is not None]
         for kind, xyz in dets:
             tl = self.tracks[kind]
             best, best_d = None, p.match_dist

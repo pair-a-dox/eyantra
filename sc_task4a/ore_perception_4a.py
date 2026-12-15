@@ -22,7 +22,7 @@
 # Team ID:          2199
 # Author List:      Team 2199
 # Filename:         ore_perception_4a.py
-# Functions:        read_params, main
+# Functions:        load_defaults, read_params, main
 # Nodes:
 #                   Publishing Topics  - [ /tf, /ore_debug/image (optional) ]
 #                   Subscribing Topics - [ /camera/camera/color/image_raw,
@@ -33,7 +33,9 @@
 
 ################### IMPORT MODULES #######################
 
+import os
 import sys
+import time
 from collections import deque
 
 import cv2
@@ -60,23 +62,47 @@ DEFAULT_CAM_FRAME = 'camera_color_optical_frame'
 # Numeric parameters that map one-to-one onto core.Params fields.
 NUMERIC = ['ref_width', 'min_area', 'max_area', 'open_px', 'ring_px', 'ring_v_max', 'use_ring',
            'min_depth', 'max_depth', 'erode_px', 'min_depth_px', 'top_z_tol',
-           'size_min', 'size_max', 'z_min', 'z_max', 'x_min', 'x_max', 'y_min', 'y_max',
-           'match_dist', 'window', 'min_hits', 'lock_hits', 'min_sep', 'height_tol', 'z_offset']
+           'size_min', 'size_max', 'hull_min', 'hull_max', 'z_min', 'z_max', 'x_min', 'x_max', 'y_min', 'y_max',
+           'match_dist', 'window', 'min_hits', 'lock_hits', 'min_sep', 'height_tol', 'z_offset',
+           'flatten', 'flat_pool', 'flat_min', 'flat_tol']
 
 
 ##################### HELPER FUNCTIONS #######################
 
-def read_params(node):
+def load_defaults(path=None):
+    '''
+    Description:    Reads the real-camera values from config/ore_perception.yaml (installed in the
+                    package share folder) so that "ros2 run sc_task4a ore_perception_4a" behaves
+                    like "ros2 launch sc_task4a task4a.launch.py". Values given on the command line
+                    or by the launch file still win, because they override these defaults.
+    Returns:        (dict of parameter values, text saying where they came from)
+    '''
+
+    try:
+        if path is None:
+            from ament_index_python.packages import get_package_share_directory
+            path = os.path.join(get_package_share_directory('sc_task4a'), 'config', 'ore_perception.yaml')
+        import yaml
+        with open(path) as handle:
+            values = yaml.safe_load(handle)['ore_perception_node']['ros__parameters']
+        return dict(values), path
+    except Exception as error:      # never stop the node because the file is missing
+        return {}, f'NONE, built-in simulation defaults ({type(error).__name__}: {error})'
+
+
+def read_params(node, defaults=None):
     '''
     Description:    Declares every tunable number as a ROS parameter (so the yaml file can
                     change it) and returns them as core.Params.
                     dynamic_typing lets the yaml say 40 or 40.0 for the same number.
     '''
 
+    defaults = defaults or {}
     loose = ParameterDescriptor(dynamic_typing=True)
     p = core.Params()
     for kind in core.KINDS:
         flat = [v for lo, hi in core.SIM_HSV[kind] for v in (*lo, *hi)]
+        flat = list(defaults.get(f'hsv_{kind}', flat))
         got = list(node.declare_parameter(f'hsv_{kind}', flat, loose).value)
         if len(got) == 0 or len(got) % 6 != 0:
             raise ValueError(f'hsv_{kind} needs groups of 6 numbers (H S V low, H S V high)')
@@ -84,7 +110,7 @@ def read_params(node):
                        for i in range(0, len(got), 6)]
     for name in NUMERIC:
         default = getattr(p, name)
-        value = node.declare_parameter(name, default, loose).value
+        value = node.declare_parameter(name, defaults.get(name, default), loose).value
         setattr(p, name, type(default)(value))
     return p
 
@@ -108,10 +134,11 @@ class ore_perception_4a(Node):
         super().__init__('ore_perception_node')   # use_sim_time comes from the launch file
 
         loose = ParameterDescriptor(dynamic_typing=True)
-        self.p = read_params(self)
-        self.max_dt = float(self.declare_parameter('max_dt', 0.1, loose).value)
-        self.publish_hz = float(self.declare_parameter('publish_hz', 10.0, loose).value)
-        self.log_period = float(self.declare_parameter('log_period', 5.0, loose).value)
+        defaults, self.defaults_from = load_defaults()
+        self.p = read_params(self, defaults)
+        self.max_dt = float(self.declare_parameter('max_dt', defaults.get('max_dt', 0.1), loose).value)
+        self.publish_hz = float(self.declare_parameter('publish_hz', defaults.get('publish_hz', 10.0), loose).value)
+        self.log_period = float(self.declare_parameter('log_period', defaults.get('log_period', 5.0), loose).value)
         self.debug_image = bool(self.declare_parameter('debug_image', False, loose).value)
         self.log_tracks = bool(self.declare_parameter('log_tracks', False, loose).value)
         self.process_every = int(self.declare_parameter('process_every', 1, loose).value)
@@ -122,6 +149,7 @@ class ore_perception_4a(Node):
         self.depths = deque(maxlen=10)       # (stamp in seconds, metres image)
         self.cam = {}                        # frame id -> (R, t)
         self.frames = 0
+        self.last_frame = None               # when the last colour frame was processed
         self.rejects = {}                    # why blobs were thrown out, for the log
 
         self.tf_buffer = Buffer()
@@ -200,6 +228,7 @@ class ore_perception_4a(Node):
         if pose is None:
             return
         R, t = pose
+        self.tracker.cam = t                 # camera position, used by the flat-plane step
 
         # Depth taken closest in time to this colour frame.
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
@@ -222,6 +251,7 @@ class ore_perception_4a(Node):
                 dets.append((c.kind, xyz))
                 shown.append((c, xyz))
         self.tracker.update(dets)
+        self.last_frame = time.monotonic()    # for the 'camera went quiet' warning
 
         if self.debug_pub is not None:
             self.draw_debug(bgr, shown, msg.header)
@@ -270,6 +300,11 @@ class ore_perception_4a(Node):
                                    ('tf', bool(self.cam))) if not ok]
         if waiting:
             self.get_logger().warn(f'still waiting for: {", ".join(waiting)} | colour frames {self.frames}')
+        if self.last_frame is not None:
+            quiet = time.monotonic() - self.last_frame
+            if quiet > 2 * self.log_period:
+                self.get_logger().warn(f'no usable colour frame for {quiet:.0f} s: the camera stream stopped or '
+                                       f'is skipped; the last known ore positions keep being published')
         text = ', '.join(f'{k}=({p[0]:.3f},{p[1]:.3f},{p[2]:.3f})' for k, p in sorted(named.items()))
         if self.log_tracks:
             self.get_logger().info('tracks: ' + ' | '.join(self.tracker.summary()))
@@ -285,7 +320,10 @@ def main():
 
     rclpy.init(args=sys.argv)
     node = ore_perception_4a()
-    node.get_logger().info('Node created: Task 4A ore perception')
+    p = node.p
+    node.get_logger().info(f'Node created: Task 4A ore perception v10c | flatten={p.flatten} hull={p.hull_min}-{p.hull_max} '
+                           f'z={p.z_min}-{p.z_max} z_offset={p.z_offset} | hsv_azurite={p.hsv["azurite"]} | '
+                           f'defaults from: {node.defaults_from}')
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

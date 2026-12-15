@@ -132,3 +132,44 @@ def test_zero_intrinsics_are_ignored():
     assert node.K is None
     node.info_cb(Msg(k=[600.0, 0, 320, 0, 600.0, 240, 0, 0, 1]))
     assert node.K is not None and node.K[0] == 600.0
+
+
+def test_node_with_real_config_and_real_frames():
+    '''The node's own callbacks, the real yaml, the real camera pose and three real frames from Slot 1.'''
+    import yaml
+    import test_core as tc
+    SENT.clear(); LOGS.clear()
+    from sc_task4a import ore_perception_4a as mod
+    raw = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), '..', 'config', 'ore_perception.yaml'))
+                         )['ore_perception_node']['ros__parameters']
+    Node = sys.modules['rclpy.node'].Node
+    old_init = Node.__init__
+
+    def init_with_yaml(self, name, **k):
+        old_init(self, name, **k)
+        self.overrides = dict(raw)
+    Node.__init__ = init_with_yaml
+    try:
+        node = mod.ore_perception_4a()
+    finally:
+        Node.__init__ = old_init
+    assert node.p.flatten is True and node.p.z_max == 0.35 and node.p.hsv['malachite'][0][1][0] == 92
+    q = tc.REAL_Q / np.linalg.norm(tc.REAL_Q)
+    node.tf_buffer = types.SimpleNamespace(lookup_transform=lambda *a, **k: Msg(transform=Msg(
+        rotation=Msg(x=q[0], y=q[1], z=q[2], w=q[3]),
+        translation=Msg(x=tc.REAL_T[0], y=tc.REAL_T[1], z=tc.REAL_T[2]))))
+    node.K = tc.REAL_K
+    frames = [tc.real_frame(k) for k in range(3)]
+    for i in range(60):
+        bgr, depth = frames[i % 3]
+        t = 100.0 + i / 15.0
+        node.depths.append((t + 0.01, depth))
+        node.color_cb(Msg(header=Msg(stamp=stamp(t), frame_id='camera_color_optical_frame'), data=bgr))
+    node.publish_cb()
+    got = {m.child_frame_id: (m.transform.translation.x, m.transform.translation.y, m.transform.translation.z)
+           for m in SENT}
+    assert sorted(got) == sorted(f'{k}_ore_{n}' for k in ('azurite', 'malachite', 'vanadinite') for n in (1, 2)), got
+    zs = [v[2] for v in got.values()]
+    assert max(zs) - min(zs) < 1e-9 and 0.14 < zs[0] < 0.19, zs       # one flat plane
+    assert abs(got['azurite_ore_1'][1] - 0.547) < 0.02 and abs(got['vanadinite_ore_2'][0] - 0.13) < 0.02, got
+    node.log_cb()

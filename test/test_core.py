@@ -213,3 +213,154 @@ def test_duplicate_track_on_one_ore_cannot_replace_the_other_ore():
     names = tr.named()
     assert abs(names['malachite_ore_1'][0] - ore1[0]) < 0.01 and abs(names['malachite_ore_1'][1] - ore1[1]) < 0.01, names
     assert abs(names['malachite_ore_2'][0] - ore2[0]) < 0.02, names
+
+
+# ---- flat ore-top plane (v10) ------------------------------------------------------------
+# Real-camera numbers from Slot 1: camera at (1.254, -0.070, 1.233), ore tops about 0.164 m high,
+# depth on one face wobbles by several cm along the viewing ray.
+
+CAM = np.array([1.254, -0.070, 1.233])
+TRUE6 = [('azurite', (0.019, 0.548)), ('azurite', (0.274, 0.610)),
+         ('malachite', (0.182, 0.468)), ('malachite', (0.478, 0.741)),
+         ('vanadinite', (0.414, 0.416)), ('vanadinite', (0.128, 0.733))]
+TOP = 0.164
+
+
+def noisy_dets(rng, spread):
+    '''One frame: each ore seen at a random distance along its own viewing ray (depth noise).'''
+    out = []
+    for kind, (x, y) in TRUE6:
+        p = np.array([x, y, TOP])
+        s = 1.0 + rng.uniform(-spread, spread)
+        out.append((kind, tuple(CAM + (p - CAM) * s)))
+    return out
+
+
+def test_flatten_gives_exact_positions_from_ray_noise():
+    rng = np.random.default_rng(3)
+    tr = core.Tracker(core.Params())
+    tr.cam = CAM
+    for _ in range(200):
+        tr.update(noisy_dets(rng, 0.05))               # +-5 % along the ray, about +-8 cm
+    names = tr.named()
+    assert len(names) == 6, names
+    truth = {}
+    for k in core.KINDS:                               # _1 is the ore with the smaller y
+        for n, xy in enumerate(sorted((xy for kk, xy in TRUE6 if kk == k), key=lambda a: a[1]), 1):
+            truth[f'{k}_ore_{n}'] = xy
+    for n, (x, y) in truth.items():
+        assert np.hypot(names[n][0] - x, names[n][1] - y) < 0.004, (n, names[n], x, y)
+        assert abs(names[n][2] - TOP) < 0.012, (n, names[n])
+    assert all(sum(1 for t in tl if t.hits >= 5) == 2 for tl in tr.tracks.values())   # no split tracks
+
+
+def test_without_flatten_the_same_noise_splits_tracks():
+    rng = np.random.default_rng(3)
+    p = core.Params()
+    p.flatten = False
+    tr = core.Tracker(p)
+    tr.cam = CAM
+    for _ in range(200):
+        tr.update(noisy_dets(rng, 0.05))
+    assert any(len(tl) > 2 for tl in tr.tracks.values())     # shows what the plane step fixes
+
+
+def test_nothing_is_tracked_until_the_plane_height_is_known():
+    rng = np.random.default_rng(0)
+    tr = core.Tracker(core.Params())
+    tr.cam = CAM
+    for _ in range(3):                                  # 18 heights < flat_min 30
+        tr.update(noisy_dets(rng, 0.01))
+    assert tr.named() == {} and tr.plane_z() is None
+    for _ in range(10):
+        tr.update(noisy_dets(rng, 0.01))
+    assert len(tr.named()) == 6 and abs(tr.plane_z() - TOP) < 0.01
+
+
+def test_detection_far_from_the_plane_is_not_an_ore_top():
+    rng = np.random.default_rng(0)
+    tr = core.Tracker(core.Params())
+    tr.cam = CAM
+    for _ in range(40):
+        tr.update(noisy_dets(rng, 0.01) + [('azurite', (0.30, 0.50, 0.30))])   # glare at 30 cm
+    names = tr.named()
+    assert len(names) == 6, names
+    assert all(abs(p[2] - TOP) < 0.01 for p in names.values())
+    assert sum(len(tl) for tl in tr.tracks.values()) == 6
+
+
+def test_flatten_moves_a_point_only_along_its_viewing_ray():
+    tr = core.Tracker(core.Params())
+    tr.cam = CAM
+    p = np.array([0.30, 0.55, 0.20])
+    q = np.array(tr._flatten(tuple(p), 0.164))
+    assert abs(q[2] - 0.164) < 1e-9
+    assert np.linalg.norm(np.cross(p - CAM, q - CAM)) < 1e-9      # same line through the camera
+
+
+# ---- real camera data (Slot 1, 10 Dec 2026) -----------------------------------------------
+# Three frames of the real arena (right part of the 1280x720 image: the six cubes and the blue
+# cap of the robot arm), stored as crops. Depth is stored in float16 (0.5 mm steps at 1.5 m).
+
+def real_frame(k):
+    z = np.load(os.path.join(os.path.dirname(__file__), 'data', 'real_slot1_crops.npz'))
+    u0, v0 = (int(a) for a in z['origin_uv'])
+    w, h = (int(a) for a in z['size_wh'])
+    rgb = np.zeros((h, w, 3), np.uint8)
+    depth = np.full((h, w), np.nan, np.float32)
+    crop = z['color_rgb'][k]
+    rgb[v0:v0 + crop.shape[0], u0:u0 + crop.shape[1]] = crop
+    depth[v0:v0 + crop.shape[0], u0:u0 + crop.shape[1]] = z['depth'][k].astype(np.float32)
+    return rgb[:, :, ::-1].copy(), depth
+
+
+REAL_K = [915.3003540039062, 0, 642.724365234375, 0, 914.0320434570312, 361.9780578613281, 0, 0, 1]
+REAL_Q = np.array([0.656, 0.654, -0.266, -0.267])
+REAL_T = np.array([1.254, -0.070, 1.233])
+
+
+def real_params():
+    import yaml
+    raw = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), '..', 'config', 'ore_perception.yaml'))
+                         )['ore_perception_node']['ros__parameters']
+    p = core.Params()
+    for kind in core.KINDS:
+        f = raw[f'hsv_{kind}']
+        p.hsv[kind] = [(tuple(f[i:i + 3]), tuple(f[i + 3:i + 6])) for i in range(0, len(f), 6)]
+    for k, v in raw.items():
+        if hasattr(p, k) and k != 'hsv':
+            setattr(p, k, type(getattr(p, k))(v))
+    return p
+
+
+def test_real_frames_give_the_six_ores_and_reject_the_arm_cap():
+    p = real_params()
+    R = core.quat_to_matrix(REAL_Q / np.linalg.norm(REAL_Q))
+    want = {'azurite': [(0.02, 0.55), (0.27, 0.61)], 'malachite': [(0.17, 0.47), (0.47, 0.745)],
+            'vanadinite': [(0.415, 0.415), (0.13, 0.73)]}
+    for k in range(3):
+        bgr, depth = real_frame(k)
+        stats = {}
+        dets = []
+        for c in core.detect(bgr, p, stats):
+            xyz = core.face_point(c.mask, depth, REAL_K, R, REAL_T, p, stats)
+            if xyz is not None:
+                dets.append((c.kind, xyz))
+        assert len(dets) == 6, (k, dets, stats)             # the blue arm cap fails the ring check
+        for kind, pts in want.items():
+            for x, y in pts:
+                d = min(np.hypot(q[0] - x, q[1] - y) for kk, q in dets if kk == kind)
+                assert d < 0.04, (k, kind, x, y, d)
+        assert all(0.12 < q[2] < 0.21 for _, q in dets)     # tops are at about 0.165 m
+
+
+def test_hull_area_gate_rejects_a_face_that_is_too_small_or_too_big():
+    p = core.Params()
+    dets, _ = run_frame(p, ORES)
+    assert len(dets) == 6                                  # off by default
+    p.hull_min, p.hull_max = 0.05, 0.09                    # a face of this synthetic scene is far smaller
+    dets, stats = run_frame(p, ORES)
+    assert dets == [] and stats.get('hull') == 6, (dets, stats)
+    p.hull_min, p.hull_max = 0.0, 0.0001
+    dets, stats = run_frame(p, ORES)
+    assert dets == [] and stats.get('hull') == 6, (dets, stats)

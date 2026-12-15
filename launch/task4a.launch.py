@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 '''
-Task 4A launch file. The Evaluation tab runs:  ros2 launch sc_task4a task4a.launch.py
+Task 4A launch file:  ros2 launch sc_task4a task4a.launch.py
+Since v10c, 'ros2 run sc_task4a ore_perception_4a' loads the same real-camera values by default, so either
+command gives the same result. Which one the evaluated run uses is on the official Task 4A - Submission page.
 With no arguments it is set up for the REAL camera (use_sim_time false).
 To try it in our Task 1A simulation:           ros2 launch sc_task4a task4a.launch.py use_sim_time:=true
 '''
